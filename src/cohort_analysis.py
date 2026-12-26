@@ -5,9 +5,9 @@ This module provides reusable functions for:
 - Loading and cleaning retail transaction data
 - Building cohort tables (month of first purchase)
 - Calculating cohort periods (months since first purchase)
-- Building retention matrices and heatmaps
-- Calculating LTV (Lifetime Value) by cohort
-- Identifying retention drop-off points
+- Building monthly cohort activity matrices and heatmaps
+- Calculating fixed-window LTV (Lifetime Value) by cohort
+- Identifying month-over-month changes in cohort activity
 
 Usage:
     from src.cohort_analysis import load_data, clean_data, build_cohort_table
@@ -19,10 +19,17 @@ Usage:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Tuple, List
+from typing import Optional, Tuple, List
 
 import numpy as np
 import pandas as pd
+
+
+def _ensure_parent(filepath: str | Path) -> Path:
+    """Create the parent directory of a file path if it does not exist."""
+    path = Path(filepath)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def load_data(filepath: str | Path) -> pd.DataFrame:
@@ -66,12 +73,17 @@ def clean_data(df: pd.DataFrame) -> Tuple[pd.DataFrame, list]:
     Clean the raw Online Retail II dataset.
 
     Cleaning steps:
-    1. Remove rows with missing CustomerID (cannot attribute revenue).
-    2. Remove duplicate rows.
-    3. Remove cancelled/returned transactions (negative Quantity).
-    4. Remove rows with zero or negative UnitPrice (data errors).
-    5. Remove extreme outliers in Quantity and UnitPrice (3*IQR rule).
-    6. Calculate TotalPrice = Quantity * UnitPrice.
+    1. Remove rows with missing CustomerID (cannot attribute revenue to a cohort).
+    2. Standardize text fields (strip whitespace + Title Case) so that formatting-only
+       duplicates are detected.
+    3. Remove duplicate rows.
+    4. Remove cancelled/returned transactions (Quantity <= 0).
+    5. Remove rows with zero or negative UnitPrice.
+    6. Winsorize extreme outliers in Quantity and UnitPrice at 3 x IQR.
+    7. Calculate TotalPrice = Quantity * UnitPrice.
+
+    Note: winsorization is material for this dataset and is logged with the
+    transaction value before and after capping.
 
     Parameters
     ----------
@@ -94,29 +106,46 @@ def clean_data(df: pd.DataFrame) -> Tuple[pd.DataFrame, list]:
 
     # 1. Drop rows with missing CustomerID
     before = len(df)
+    missing_mask = df["CustomerID"].isna()
+    missing_value = float((df.loc[missing_mask, "Quantity"] * df.loc[missing_mask, "UnitPrice"]).sum())
     df = df.dropna(subset=["CustomerID"])
     dropped = before - len(df)
-    log.append(f"Dropped {dropped} rows with missing CustomerID")
+    log.append(
+        f"Dropped {dropped} rows with missing CustomerID "
+        f"(Quantity x UnitPrice value ${missing_value:,.2f})"
+    )
 
-    # 2. Remove duplicate rows
+    # 2. Standardize text fields BEFORE de-duplication so case-only duplicates are caught
+    for col in ["Description", "Country"]:
+        if col in df.columns:
+            stripped = df[col].astype(str).str.strip()
+            df[col] = stripped.str.title()
+            changed = int((df[col] != stripped).sum())
+            if changed:
+                log.append(f"Standardized {changed} values in '{col}' (strip whitespace, Title Case)")
+
+    # 3. Remove duplicate rows
     before = len(df)
     df = df.drop_duplicates()
     removed = before - len(df)
-    log.append(f"Removed {removed} duplicate rows")
+    log.append(f"Removed {removed} duplicate rows (after text standardization)")
 
-    # 3. Remove cancelled transactions (negative Quantity)
+    # 4. Remove cancelled/returned transactions (non-positive Quantity)
     before = len(df)
     df = df[df["Quantity"] > 0]
     removed = before - len(df)
-    log.append(f"Removed {removed} cancelled/returned transactions (negative Quantity)")
+    log.append(f"Removed {removed} cancelled/returned transactions (Quantity <= 0)")
 
-    # 4. Remove rows with zero or negative UnitPrice
+    # 5. Remove rows with zero or negative UnitPrice
     before = len(df)
     df = df[df["UnitPrice"] > 0]
     removed = before - len(df)
     log.append(f"Removed {removed} rows with zero/negative UnitPrice")
 
-    # 5. Cap extreme outliers using IQR method
+    # Value of valid positive transactions before winsorization
+    uncapped_value = float((df["Quantity"] * df["UnitPrice"]).sum())
+
+    # 6. Winsorize extreme outliers using 3 x IQR
     for col in ["Quantity", "UnitPrice"]:
         q1 = df[col].quantile(0.25)
         q3 = df[col].quantile(0.75)
@@ -124,31 +153,29 @@ def clean_data(df: pd.DataFrame) -> Tuple[pd.DataFrame, list]:
         lower = q1 - 3 * iqr
         upper = q3 + 3 * iqr
         n_cap = int(((df[col] < lower) | (df[col] > upper)).sum())
-        df[col] = np.where(df[col] > upper, upper, df[col])
-        df[col] = np.where(df[col] < lower, lower, df[col])
+        df[col] = df[col].clip(lower=lower, upper=upper)
         if n_cap:
-            log.append(f"Capped {n_cap} outliers in '{col}' to [{lower:.2f}, {upper:.2f}]")
+            log.append(f"Winsorized {n_cap} outliers in '{col}' to [{lower:.2f}, {upper:.2f}] (3 x IQR)")
 
-    # 6. Calculate TotalPrice
+    # 7. Calculate TotalPrice
     df["TotalPrice"] = df["Quantity"] * df["UnitPrice"]
+    winsorized_value = float(df["TotalPrice"].sum())
     log.append("Calculated 'TotalPrice' = Quantity * UnitPrice")
-
-    # 7. Standardize text fields
-    text_cols = ["Description", "Country"]
-    for col in text_cols:
-        if col in df.columns:
-            before_vals = df[col].astype(str).copy()
-            df[col] = df[col].astype(str).str.strip().str.title()
-            changed = int((before_vals != df[col]).sum())
-            if changed:
-                log.append(f"Standardized {changed} values in '{col}'")
+    log.append(f"Transaction value before winsorization: ${uncapped_value:,.2f}")
+    pct_removed = (1 - winsorized_value / uncapped_value) * 100 if uncapped_value else 0.0
+    log.append(
+        f"Transaction value after winsorization: ${winsorized_value:,.2f} "
+        f"({pct_removed:.1f}% lower than uncapped)"
+    )
 
     # 8. Ensure CustomerID is string
     df["CustomerID"] = df["CustomerID"].astype(str)
 
     log.append(f"Final cleaned dataset: {len(df)} rows, {len(df.columns)} columns")
     log.append(f"Remaining missing values: {int(df.isnull().sum().sum())}")
+    log.append(f"Remaining duplicate rows: {int(df.duplicated().sum())}")
     log.append(f"Unique customers: {df['CustomerID'].nunique()}")
+    log.append(f"Unique invoices: {df['InvoiceNo'].nunique()}")
 
     return df, log
 
@@ -156,7 +183,7 @@ def clean_data(df: pd.DataFrame) -> Tuple[pd.DataFrame, list]:
 def build_cohort_table(df: pd.DataFrame) -> pd.DataFrame:
     """
     Build a cohort table where each customer is assigned to a cohort based on
-    their first purchase month.
+    their first valid purchase month.
 
     Parameters
     ----------
@@ -167,7 +194,9 @@ def build_cohort_table(df: pd.DataFrame) -> pd.DataFrame:
     -------
     pd.DataFrame
         Dataframe with added columns:
-        - CohortMonth: first purchase month (YYYY-MM)
+        - FirstPurchaseDate: date of the customer's first valid purchase
+        - CohortMonth: first purchase month (Period[M])
+        - OrderMonth: month of each transaction (Period[M])
         - CohortPeriod: months since first purchase (0 = first month)
     """
     df = df.copy()
@@ -197,8 +226,18 @@ def build_cohort_table(df: pd.DataFrame) -> pd.DataFrame:
 
 def build_cohort_matrix(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Build a cohort retention matrix showing the percentage of customers
-    from each cohort who made purchases in each subsequent month.
+    Build a monthly cohort activity matrix.
+
+    Each cell is the percentage of customers in a cohort who made at least one
+    purchase in that month since their first purchase:
+
+    - Period 0 = first purchase month (always 100% by definition).
+    - A missing (cohort, period) combination inside the observed data window is
+      filled with 0.0 (no purchases that month).
+    - Periods after the dataset's last month are left as NaN (not observable yet).
+
+    This is a monthly activity rate, NOT cumulative retention: a value of 30% in
+    month 3 means 30% of the cohort purchased in month 3.
 
     Parameters
     ----------
@@ -208,116 +247,145 @@ def build_cohort_matrix(df: pd.DataFrame) -> pd.DataFrame:
     Returns
     -------
     pd.DataFrame
-        Pivot table where rows are cohort months and columns are cohort periods,
-        values are retention percentages.
+        Matrix where rows are cohort months, columns are cohort periods, and
+        values are activity percentages.
     """
-    # Count unique customers per cohort per period
+    data_end = df["InvoiceDate"].max().to_period("M")
+    cohort_sizes = df.groupby("CohortMonth")["CustomerID"].nunique()
+    cohorts = sorted(cohort_sizes.index)
+
     cohort_data = (
         df.groupby(["CohortMonth", "CohortPeriod"])["CustomerID"]
         .nunique()
         .reset_index(name="CustomerCount")
     )
-
-    # Total customers in each cohort (period 0)
-    cohort_sizes = cohort_data[cohort_data["CohortPeriod"] == 0][
-        ["CohortMonth", "CustomerCount"]
-    ].rename(columns={"CustomerCount": "CohortSize"})
-
-    # Merge and calculate retention %
-    cohort_data = cohort_data.merge(cohort_sizes, on="CohortMonth", how="left")
     cohort_data["RetentionPct"] = (
-        cohort_data["CustomerCount"] / cohort_data["CohortSize"] * 100
+        cohort_data["CustomerCount"]
+        / cohort_data["CohortMonth"].map(cohort_sizes)
+        * 100
     ).round(2)
 
-    # Pivot to matrix - convert CohortMonth to string for clean column headers
-    cohort_matrix = cohort_data.pivot(
-        index="CohortMonth", columns="CohortPeriod", values="RetentionPct"
+    max_period = int((data_end - cohorts[0]).n)
+    periods = list(range(0, max_period + 1))
+
+    matrix = pd.DataFrame(
+        np.nan, index=[str(c) for c in cohorts], columns=periods, dtype=float
     )
-    cohort_matrix.index = cohort_matrix.index.astype(str)
+    for cohort in cohorts:
+        max_observed = int((data_end - cohort).n)
+        row = cohort_data.loc[
+            cohort_data["CohortMonth"] == cohort, ["CohortPeriod", "RetentionPct"]
+        ].set_index("CohortPeriod")["RetentionPct"]
+        for period in periods:
+            if period <= max_observed:
+                matrix.loc[str(cohort), period] = float(row.get(period, 0.0))
 
-    return cohort_matrix
+    matrix.index.name = "CohortMonth"
+    matrix.columns.name = "CohortPeriod"
+    return matrix
 
 
-def calculate_ltv_by_cohort(df: pd.DataFrame) -> pd.DataFrame:
+def calculate_ltv_by_cohort(
+    df: pd.DataFrame, window_days: Optional[int] = 90
+) -> pd.DataFrame:
     """
-    Calculate Lifetime Value (LTV) by cohort.
+    Calculate revenue and LTV per customer by cohort over a fixed window.
+
+    For each customer, only transactions in the first ``window_days`` days after
+    their first purchase are counted (``days_since_first < window_days``). A
+    fixed window keeps cohorts with different amounts of available history
+    comparable.
+
+    If ``window_days`` is None, every observed transaction is counted instead
+    ("to date"); those values are NOT comparable across cohorts because early
+    cohorts have had much longer to accumulate revenue.
 
     Parameters
     ----------
     df : pd.DataFrame
         Output from build_cohort_table().
+    window_days : int or None, default 90
+        Length of the fixed observation window in days, or None for all data.
 
     Returns
     -------
     pd.DataFrame
-        LTV by cohort month with total revenue, customer count, and LTV per customer.
+        Columns: CohortMonth, CustomerCount, Orders, Revenue, LTV_per_Customer,
+        AvgOrderValue, WindowDays.
     """
-    cohort_ltv = (
-        df.groupby("CohortMonth")
-        .agg(
-            CustomerCount=("CustomerID", "nunique"),
-            TotalRevenue=("TotalPrice", "sum"),
-            TotalOrders=("InvoiceNo", "nunique"),
-        )
-        .reset_index()
+    all_cohorts = sorted(df["CohortMonth"].unique())
+    cohort_sizes = df.groupby("CohortMonth")["CustomerID"].nunique()
+
+    work = df
+    if window_days is not None:
+        days_since_first = (df["InvoiceDate"] - df["FirstPurchaseDate"]).dt.days
+        work = df[(days_since_first >= 0) & (days_since_first < window_days)]
+
+    agg = (
+        work.groupby("CohortMonth")
+        .agg(Orders=("InvoiceNo", "nunique"), Revenue=("TotalPrice", "sum"))
+        .reindex(all_cohorts, fill_value=0)
     )
 
-    cohort_ltv["CohortMonth"] = cohort_ltv["CohortMonth"].astype(str)
-    cohort_ltv["LTV_per_Customer"] = (
-        cohort_ltv["TotalRevenue"] / cohort_ltv["CustomerCount"]
-    ).round(2)
-    cohort_ltv["AvgOrderValue"] = (
-        cohort_ltv["TotalRevenue"] / cohort_ltv["TotalOrders"]
-    ).round(2)
-
-    cohort_ltv = cohort_ltv.sort_values("CohortMonth").reset_index(drop=True)
-
-    return cohort_ltv
+    out = pd.DataFrame(
+        {
+            "CohortMonth": [str(c) for c in all_cohorts],
+            "CustomerCount": [int(cohort_sizes[c]) for c in all_cohorts],
+            "Orders": agg["Orders"].astype(int).to_numpy(),
+            "Revenue": agg["Revenue"].round(2).to_numpy(),
+        }
+    )
+    out["LTV_per_Customer"] = (out["Revenue"] / out["CustomerCount"]).round(2)
+    out["AvgOrderValue"] = np.where(
+        out["Orders"] > 0, (out["Revenue"] / out["Orders"]).round(2), np.nan
+    )
+    out["WindowDays"] = window_days if window_days is not None else np.nan
+    return out
 
 
 def retention_drop_off(cohort_matrix: pd.DataFrame) -> pd.DataFrame:
     """
-    Identify where retention drops off most sharply for each cohort.
+    Month-over-month change in cohort activity rate.
 
-    Parameters
-    ----------
-    cohort_matrix : pd.DataFrame
-        Output from build_cohort_matrix().
-
-    Returns
-    -------
-    pd.DataFrame
-        Drop-off analysis showing the month-over-month decline in retention
-        for each cohort.
+    drop_off[:, k] = activity(k-1) - activity(k).
+    Positive values mean activity declined; negative values mean it increased.
+    Period 0 is omitted (no prior period). NaN beyond the observed window are
+    preserved.
     """
-    drop_off = cohort_matrix.diff(axis=1).multiply(-1)  # Negative of diff = drop
-    drop_off = drop_off.round(2)
-    return drop_off
+    drop_off = cohort_matrix.diff(axis=1).multiply(-1).round(2)
+    # Avoid negative zeros such as -0.0 in printed tables and CSV output
+    drop_off = drop_off.mask(drop_off == 0, 0.0)
+    return drop_off.drop(columns=[0], errors="ignore")
 
 
 def save_cohort_matrix(matrix: pd.DataFrame, filepath: str | Path) -> None:
     """Save cohort matrix to CSV."""
+    _ensure_parent(filepath)
     matrix.to_csv(filepath)
 
 
 def save_ltv(ltv: pd.DataFrame, filepath: str | Path) -> None:
     """Save LTV table to CSV."""
+    _ensure_parent(filepath)
     ltv.to_csv(filepath, index=False)
 
 
 def save_drop_off(drop_off: pd.DataFrame, filepath: str | Path) -> None:
     """Save drop-off table to CSV."""
+    _ensure_parent(filepath)
     drop_off.to_csv(filepath)
 
 
 def save_clean_data(df: pd.DataFrame, filepath: str | Path) -> None:
     """Save cleaned dataframe to CSV."""
+    _ensure_parent(filepath)
     df.to_csv(filepath, index=False)
 
 
 def save_cleaning_log(log: list, filepath: str | Path) -> None:
     """Save cleaning log as text file."""
-    with open(filepath, "w", encoding="utf-8") as f:
+    path = _ensure_parent(filepath)
+    with open(path, "w", encoding="utf-8") as f:
         f.write("Data Cleaning Log\n")
         f.write("=" * 60 + "\n\n")
         for i, entry in enumerate(log, 1):

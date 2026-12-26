@@ -4,14 +4,18 @@ Data Cleaning Log
 1. Loaded raw data: 5100 rows, 8 columns
 2. Initial missing values: 430 cells
 3. Initial duplicate rows: 92
-4. Dropped 430 rows with missing CustomerID
-5. Removed 83 duplicate rows
-6. Removed 219 cancelled/returned transactions (negative Quantity)
-7. Removed 133 rows with zero/negative UnitPrice
-8. Capped 46 outliers in 'Quantity' to [-25.00, 45.00]
-9. Capped 46 outliers in 'UnitPrice' to [-240.23, 447.35]
-10. Calculated 'TotalPrice' = Quantity * UnitPrice
-11. Standardized 4235 values in 'Description'
-12. Final cleaned dataset: 4235 rows, 9 columns
-13. Remaining missing values: 0
-14. Unique customers: 499
+4. Dropped 430 rows with missing CustomerID (Quantity x UnitPrice value $3,598,967.08)
+5. Standardized 4670 values in 'Description' (strip whitespace, Title Case)
+6. Removed 88 duplicate rows (after text standardization)
+7. Removed 219 cancelled/returned transactions (Quantity <= 0)
+8. Removed 133 rows with zero/negative UnitPrice
+9. Winsorized 46 outliers in 'Quantity' to [-25.00, 45.00] (3 x IQR)
+10. Winsorized 46 outliers in 'UnitPrice' to [-240.26, 447.40] (3 x IQR)
+11. Calculated 'TotalPrice' = Quantity * UnitPrice
+12. Transaction value before winsorization: $20,910,404.47
+13. Transaction value after winsorization: $5,198,221.52 (75.1% lower than uncapped)
+14. Final cleaned dataset: 4230 rows, 9 columns
+15. Remaining missing values: 0
+16. Remaining duplicate rows: 0
+17. Unique customers: 499
+18. Unique invoices: 4228
