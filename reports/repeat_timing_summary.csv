@@ -1,2 +1,10 @@
-Customers,RepeatCustomers,RepeatSharePct,MedianDaysToSecond,MeanDaysToSecond,Within30Days,Within30DaysPct,Within60Days,Within60DaysPct,Within90Days,Within90DaysPct,Within180Days,Within180DaysPct,NoSecondWithin60,NoSecondWithin60EventuallyReturned,NoSecondWithin60EventuallyReturnedPct
-500,499,99.8,66.0,89.28056112224449,138,27.6,236,47.199999999999996,320,64.0,427,85.39999999999999,264,263,99.62121212121212
+Measure,Value
+Customers with a repeat purchase on a later day,499 of 500 (99.8%)
+Median days to second purchase,66.0 days
+Mean days to second purchase,89.3 days
+Second purchase within 30 days,138 (27.6%)
+Second purchase within 60 days,236 (47.2%)
+Second purchase within 90 days,320 (64.0%)
+Second purchase within 180 days,427 (85.4%)
+No second purchase within 60 days,264
+"Of those, eventually bought again",263 (99.6%)

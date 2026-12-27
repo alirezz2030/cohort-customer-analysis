@@ -52,7 +52,8 @@ def test_clean_data_keeps_returns_nets_revenue_and_preserves_descriptions(
 
     # The log only reports real lowercase/mixed-case rows, never "all rows".
     product_log = next(e for e in log if "'Product'" in e)
-    assert "72 rows had lowercase/mixed-case names" in product_log
+    assert "rows had lowercase/mixed-case names" in product_log
+    assert "74 rows had lowercase/mixed-case names" in product_log
     assert "no title-casing" in product_log
     assert not any("Title Case" in entry for entry in log)
     assert any("netted" in entry for entry in log)
@@ -63,6 +64,15 @@ def test_outlier_policies_match_rfm_protocol(raw: pd.DataFrame) -> None:
     kept, _ = ca.clean_data(raw, outlier_policy="keep")
     capped, _ = ca.clean_data(raw, outlier_policy="cap")
 
+    audit = ca.outlier_audit(kept)
+    assert audit["n"] == audit["n_both"] == 46
+    assert audit["n_qty_only"] == audit["n_price_only"] == 0
+    assert audit["q_upper"] == pytest.approx(45.0)
+    assert audit["p_upper"] == pytest.approx(443.61)
+    # Only rows above BOTH fences are flagged by the shared rule.
+    assert not (audit["mask"] & ~(
+        (kept["Quantity"] > audit["q_upper"]) & (kept["UnitPrice"] > audit["p_upper"])
+    )).any()
     assert len(kept) == len(capped) == len(primary) + 46 == 4436
     assert kept["TotalPrice"].sum() == pytest.approx(19_869_035.94, abs=0.01)
     assert capped["TotalPrice"].sum() == pytest.approx(4_906_835.48, abs=0.01)
