@@ -1,0 +1,15 @@
+{
+  "rows_clean": 4390,
+  "sales_lines": 4163,
+  "return_lines": 227,
+  "customers": 500,
+  "products": 10,
+  "cohorts": 17,
+  "gross_sales": 4195598.9,
+  "returns_value": -207036.12,
+  "net_revenue": 3988562.78,
+  "month1_repeat_pct": 26.4,
+  "ltv90_overall": 1979.4,
+  "ltv90_large_min": 1800.89,
+  "ltv90_large_max": 2173.54
+}

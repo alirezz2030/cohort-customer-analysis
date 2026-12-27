@@ -7,3 +7,4 @@ scipy==1.16.3
 jupyterlab==4.7.0
 ipykernel==7.3.0
 nbformat==5.11.1
+openpyxl==3.1.5

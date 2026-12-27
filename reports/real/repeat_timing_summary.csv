@@ -1,0 +1,2 @@
+Customers,RepeatCustomers,RepeatSharePct,MedianDaysToSecond,MeanDaysToSecond,Within30Days,Within30DaysPct,Within60Days,Within60DaysPct,Within90Days,Within90DaysPct,Within180Days,Within180DaysPct,NoSecondWithin60,NoSecondWithin60EventuallyReturned,NoSecondWithin60EventuallyReturnedPct
+5878,4256,72.40558012929567,55.0,96.8984962406015,1389,23.63048656005444,2244,38.176250425314734,2748,46.750595440626064,3543,60.27560394692072,3634,2012,55.36598789212989

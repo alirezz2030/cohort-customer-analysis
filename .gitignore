@@ -47,5 +47,10 @@ Thumbs.db
 *.swo
 *~
 
-# Data (keep raw, ignore processed derivatives if regenerated)
+# Data (keep raw synthetic file, ignore processed derivatives if regenerated)
 data/processed/*.csv
+# Real UCI archive is downloaded on demand (see src/download_real_data.py)
+data/real/
+
+# Test cache
+.pytest_cache/

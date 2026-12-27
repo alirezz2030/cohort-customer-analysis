@@ -1,0 +1,5 @@
+Scenario,Rows,Customers,Cohorts,GrossSales,ReturnsValue,NetRevenue,NetRevenueChangePct,Month1RepeatPct,LTV90PerCustomer,Note
+"Primary: keep all rows, net returns",797815,5878,25,17374804.27,-1084812.98,16289991.29,0.0,23.15,794.13,All 3xIQR-flagged rows retained as valid orders; reported headline
+Exclude 3xIQR extreme rows,741966,5722,25,10585970.92,-1084812.98,9501157.94,-41.67,22.86,551.91,Flagged rows removed as suspected extremes
+Cap extreme rows at upper fences (winsorized),797815,5878,25,13156851.28,-1084812.98,12072038.3,-25.89,23.15,621.69,Capping invents revenue at the fence; shown only to size the old bias
+Ignore returns (gross sales),779425,5878,25,17374804.27,0.0,17374804.27,6.66,23.15,835.05,Same clean rows as primary; return lines removed instead of netted
