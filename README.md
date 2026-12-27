@@ -5,7 +5,7 @@
 **Business Question:** Which customer cohorts retain best, and where are we losing them?
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.11-blue?style=for-the-badge&logo=python" />
+  <img src="https://img.shields.io/badge/Python-3.14-blue?style=for-the-badge&logo=python" />
   <img src="https://img.shields.io/badge/Jupyter-Notebook-orange?style=for-the-badge&logo=jupyter" />
   <img src="https://img.shields.io/badge/Analysis-Cohort%20%26%20Retention-green?style=for-the-badge" />
   <img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge" />
@@ -180,7 +180,7 @@ Winsorized revenue averages **$216,592.56 per month** (median **$215,307.66**), 
 
 ## 🛠️ Technologies Used
 
-- **Python 3.11**
+- **Python 3.14** (tested with 3.14.7; exact package versions in `requirements.txt`)
 - **Pandas** — data manipulation
 - **NumPy** — numerical operations
 - **SciPy** — chi-square test of independence
@@ -206,4 +206,4 @@ LinkedIn: [linkedin.com/in/narimannamjo](https://www.linkedin.com/in/narimannamj
 
 ## 📄 License
 
-MIT License.
+MIT License — see [`LICENSE`](LICENSE).
