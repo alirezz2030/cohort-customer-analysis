@@ -1,0 +1,17 @@
+Metric,Synthetic method demo (seed 2025),Real UCI Online Retail II
+Raw rows,"5,100","1,067,371"
+Cleaned rows (primary),"4,390","797,790"
+Sales / return lines,"4,163 / 227","779,400 / 18,390"
+Cohort customers,500 (500 cleaned),"5,878 (5,939 cleaned)"
+Products (`Product` key),10,"5,255"
+Cohorts,17,25
+Outlier rule (same both-fences 3×IQR rule),Drop 46 rows (79.10% of gross),Drop 25 rows (0.45% of gross)
+Gross sales,"$4,195,598.90","£17,296,366.36"
+Returns,"−$207,036.12","−£1,084,812.98"
+Net revenue,"$3,988,562.78","£16,211,553.38"
+Pooled month-1 repeat,26.4%,23.1%
+Month-12 activity,25.4%,22.3%
+Pooled 90-day net LTV / customer,"$1,979.40",£786.04
+Repeat customers,499 / 500 (99.8%),"4,256 / 5,878 (72.4%)"
+Median days to second purchase,66.0,55.0
+Monthly net revenue pattern,Flat by generator design (CV 10.7%),Autumn/November peaks (CV 32.7%)

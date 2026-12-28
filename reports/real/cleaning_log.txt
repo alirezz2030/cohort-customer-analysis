@@ -1,0 +1,15 @@
+Data Cleaning Log
+============================================================
+
+1. Loaded raw data: 1,067,371 rows, 8 columns
+2. Dropped 243,007 rows with missing CustomerID (Quantity x UnitPrice value £2,638,958.18)
+3. Stripped text fields; created case-insensitive 'Product' key from Description (4,049 rows had lowercase/mixed-case names; original Description preserved, no title-casing)
+4. Removed 26,479 exact duplicate rows
+5. Removed 0 rows with Quantity == 0
+6. Removed 70 rows with non-positive UnitPrice (70 zero, 0 negative)
+7. Outlier audit (3xIQR upper fences on positive sales; flag only rows above BOTH): Quantity > 42, UnitPrice > £11.25; flagged 25 rows (36,742 quantity-only, 20,650 price-only, 25 both): Quantity 48-200 and UnitPrice £12.48-£649.50, versus non-flagged sales ranges 1-80,995 units and £0.00-£10,953.50. These 25 rows carry £78,437.91 (0.45% of gross sales value).
+8. Excluded 25 extreme outlier rows as data-entry anomalies from the primary analysis (see sensitivity checks)
+9. Kept 18,390 return/cancellation lines (18,390 with a 'C' invoice number) with positive UnitPrice (total -£1,084,812.98); returns are netted against revenue and LTV, while cohort assignment and activity use positive sales lines only
+10. Calculated TotalPrice = Quantity * UnitPrice (Quantity kept as integer)
+11. Final cleaned dataset: 797,790 rows (779,400 sales lines, 18,390 return lines), 5,939 customers, 5,255 products, net revenue £16,211,553.38
+12. Validation passed: no missing IDs, no duplicates, UnitPrice > 0, Quantity != 0, TotalPrice exact, return rows have non-positive TotalPrice

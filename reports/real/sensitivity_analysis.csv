@@ -1,0 +1,5 @@
+Scenario,Rows,Customers,Cohorts,GrossSales,ReturnsValue,NetRevenue,NetRevenueChangePct,Month1RepeatPct,LTV90PerCustomer,Note
+"Primary: exclude extreme rows, net returns",797790,5878,25,17296366.36,-1084812.98,16211553.38,0.0,23.15,786.04,"Reported headline; rows above both 3xIQR fences excluded, returns netted"
+Keep extreme rows as valid wholesale orders,797815,5878,25,17374804.27,-1084812.98,16289991.29,0.48,23.15,794.13,Same flagged rows treated as real orders; they dominate revenue
+Cap extreme rows at upper fences (winsorized),797815,5878,25,17308178.86,-1084812.98,16223365.88,0.07,23.15,786.45,Capping invents revenue at the fence; shown only to size the old bias
+Ignore returns (gross sales),779400,5878,25,17296366.36,0.0,17296366.36,6.69,23.15,826.97,Same clean rows as primary; return lines removed instead of netted

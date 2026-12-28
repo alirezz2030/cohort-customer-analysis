@@ -301,8 +301,11 @@ def clean_data(
             "from the primary analysis (see sensitivity checks)"
         )
     elif outlier_policy == "cap":
-        df.loc[df["Quantity"] > audit["q_upper"], "Quantity"] = audit["q_upper"]
-        df.loc[df["UnitPrice"] > audit["p_upper"], "UnitPrice"] = audit["p_upper"]
+        # Cap only the flagged rows (above BOTH fences); rows above a single
+        # fence and return lines are left untouched.
+        flagged = audit["mask"]
+        df.loc[flagged, "Quantity"] = int(audit["q_upper"])
+        df.loc[flagged, "UnitPrice"] = audit["p_upper"]
         before_cap_dedupe = len(df)
         df = df.drop_duplicates().copy()
         log.append(
