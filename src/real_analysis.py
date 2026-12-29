@@ -5,14 +5,17 @@ Run from the project root after downloading the real dataset:
     python src/download_real_data.py
     python src/real_analysis.py
 
-Primary policy: the *same* shared rule as the synthetic demo -- exclude rows
-that exceed BOTH 3 x IQR upper fences on positive sales lines, net returns.
-On the real UCI file that rule flags only 25 rows carrying GBP 78,437.91
-(0.45% of gross sales value), so excluding them is a small, clearly audited
-adjustment. ``keep`` and ``cap`` (and ignoring returns) are reported as
+Primary policy: the *same* shared rules as the synthetic demo and the
+companion RFM repository -- exclude explicit non-product adjustment/service
+lines (POST, DOT, M, D, C2, carriage/charges, etc.) before the outlier audit,
+then exclude rows that exceed BOTH 3 x IQR upper fences on positive product
+sales lines, net returns. Non-product lines are quantified separately; the
+both-fences rule is audited on the product base. ``keep`` and ``cap``
+outliers, including non-product lines and ignoring returns are reported as
 sensitivity checks only.
 
 Outputs:
+    reports/real/non_product_exclusions.csv
     reports/real/cleaning_log.txt
     reports/real/cohort_matrix.csv
     reports/real/ltv_by_cohort.csv
@@ -180,10 +183,12 @@ def run(raw_path: str | Path = DEFAULT_RAW,
     _style()
     raw = ca.load_data(raw_path)
     clean, log = ca.clean_data(raw, outlier_policy="drop", currency="£")
-    # The audit uses the pre-exclusion rows (keep policy) so the log and the
-    # narrative can quote the flagged rows, fences and share of gross sales.
+    # Both audits use the same cleaned base before the outlier exclusion:
+    # non-product lines are summarised separately, then outliers on product lines.
+    non_product = ca.non_product_audit(raw)
     keep_clean, _ = ca.clean_data(raw, outlier_policy="keep", currency="£")
     audit = ca.outlier_audit(keep_clean)
+    non_product.to_csv(reports_dir / "non_product_exclusions.csv", index=False)
     ca.save_cleaning_log(log, reports_dir / "cleaning_log.txt")
     ca.save_clean_data(clean, processed_dir / "online_retail_ii_real_cleaned.csv")
 
@@ -239,6 +244,7 @@ def run(raw_path: str | Path = DEFAULT_RAW,
         "summary": summary,
         "pooled_activity": pooled_curve,
         "audit": audit,
+        "non_product": non_product,
     }
 
 

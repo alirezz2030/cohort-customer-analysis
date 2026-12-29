@@ -11,15 +11,19 @@ rules are shared with the companion RFM repository
    Original Description casing is preserved; Product = upper(Description).
 3. Drop exact duplicate rows.
 4. Drop rows with Quantity == 0 or UnitPrice <= 0.
-5. Audit extreme rows with 3 x IQR upper fences on positive sales lines.
-   A row is flagged only when it exceeds BOTH the Quantity and UnitPrice upper
-   fences; flagged rows are excluded from the primary analysis
+5. Exclude explicit non-product adjustment/service/test lines (POST, DOT, M,
+   D, C2, BANK CHARGES, manual adjustments, carriage, packing charges, etc.)
+   before the outlier audit and revenue/cohort calculations. Set
+   ``exclude_non_product=False`` to keep them for sensitivity checks only.
+6. Audit extreme rows with 3 x IQR upper fences on positive product sales
+   lines. A row is flagged only when it exceeds BOTH the Quantity and UnitPrice
+   upper fences; flagged rows are excluded from the primary analysis
    (``outlier_policy="drop"``); ``"keep"`` and ``"cap"`` are sensitivity checks.
-6. Keep return/cancellation lines (InvoiceNo starts with "C" or Quantity < 0)
+7. Keep return/cancellation lines (InvoiceNo starts with "C" or Quantity < 0)
    with positive UnitPrice and net them against revenue and LTV. Cohort
    assignment, monthly activity, order counts and cohort sizes use positive
-   non-cancelled sales lines only.
-7. TotalPrice = Quantity * UnitPrice (Quantity stays integer) and validate.
+   non-cancelled product sales lines only.
+8. TotalPrice = Quantity * UnitPrice (Quantity stays integer) and validate.
 
 Usage:
     from cohort_analysis import load_data, clean_data, build_cohort_table
@@ -42,6 +46,20 @@ SALES_REQUIRED_COLUMNS = {
     "InvoiceNo", "StockCode", "Description", "Quantity",
     "InvoiceDate", "UnitPrice", "CustomerID", "Country",
 }
+
+# Non-merchandise StockCodes shared with the companion RFM repository:
+# postage, manual adjustments, carriage, discounts, bank charges, donations,
+# tests and gift vouchers. They are not products, so leaving them in would
+# distort revenue, first-purchase dates and cohort assignment.
+NON_PRODUCT_CODES = frozenset({
+    "POST", "DOT", "M", "D", "C2", "C3", "S", "B", "BANK CHARGES",
+    "AMAZONFEE", "ADJUST", "ADJUST2", "CRUK", "PADS", "GIFT",
+    "TEST001", "TEST002",
+})
+NON_PRODUCT_CODE_PREFIXES = ("GIFT_",)
+# A few service lines carry ordinary 5-digit codes; match their exact
+# upper-case descriptions rather than excluding the codes wholesale.
+NON_PRODUCT_DESCRIPTIONS = frozenset({"NEXT DAY CARRIAGE", "PACKING CHARGE"})
 
 
 def _ensure_parent(filepath: str | Path) -> Path:
@@ -78,6 +96,17 @@ def _is_cancellation(df: pd.DataFrame) -> pd.Series:
 def _is_return(df: pd.DataFrame) -> pd.Series:
     """True for cancellation invoices or negative-quantity lines."""
     return _is_cancellation(df) | (df["Quantity"] < 0)
+
+
+def _is_non_product(df: pd.DataFrame) -> pd.Series:
+    """True for non-product adjustment/service/test lines (not merchandise)."""
+    code = df["StockCode"].astype("string").str.strip().str.upper()
+    desc = df["Description"].astype("string").str.strip().str.upper()
+    return (
+        code.isin(NON_PRODUCT_CODES)
+        | code.str.startswith(NON_PRODUCT_CODE_PREFIXES, na=False)
+        | desc.isin(NON_PRODUCT_DESCRIPTIONS)
+    ).fillna(False).astype(bool)
 
 
 def load_data(filepath: str | Path) -> pd.DataFrame:
@@ -168,8 +197,17 @@ def outlier_audit(df: pd.DataFrame) -> dict:
     }
 
 
-def validate_clean_data(df: pd.DataFrame, allow_duplicates: bool = False) -> None:
-    """Raise AssertionError if a cleaned dataframe violates any contract."""
+def validate_clean_data(
+    df: pd.DataFrame,
+    allow_duplicates: bool = False,
+    require_products_only: bool = True,
+) -> None:
+    """Raise AssertionError if a cleaned dataframe violates any contract.
+
+    ``require_products_only`` is True for the primary analysis so explicit
+    non-product adjustment lines cannot silently reappear; pass False for the
+    sensitivity frame built with ``clean_data(..., exclude_non_product=False)``.
+    """
     required = {"InvoiceNo", "InvoiceDate", "Quantity", "UnitPrice",
                 "CustomerID", "Product", "TotalPrice"}
     missing_cols = required.difference(df.columns)
@@ -192,37 +230,21 @@ def validate_clean_data(df: pd.DataFrame, allow_duplicates: bool = False) -> Non
     returns = _is_return(df)
     assert (df.loc[returns, "TotalPrice"] <= 0).all(), "Return rows must have non-positive TotalPrice"
     assert (df.loc[~returns, "Quantity"] > 0).all(), "Non-return rows must have positive Quantity"
+    if require_products_only and {"StockCode", "Description"}.issubset(df.columns):
+        assert not _is_non_product(df).any(), "Non-product adjustment lines remain in cleaned data"
 
 
-def clean_data(
-    df: pd.DataFrame,
-    outlier_policy: Literal["drop", "keep", "cap"] = "drop",
-    currency: str = "$",
-) -> Tuple[pd.DataFrame, list[str]]:
+def _prepare_clean_transactions(
+    df: pd.DataFrame, log: list[str] | None = None, currency: str = "$"
+) -> pd.DataFrame:
+    """Apply the pre-analysis steps (missing ID, text, duplicates, price).
+
+    Shared by ``clean_data`` and ``non_product_audit`` so both use the same
+    base population before non-product exclusion and the outlier audit.
     """
-    Clean a raw Online Retail II-style dataset.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Raw dataframe from load_data().
-    outlier_policy : {"drop", "keep", "cap"}, default "drop"
-        "drop" excludes rows above BOTH 3 x IQR upper fences (primary
-        analysis), "keep" retains them and "cap" clips at the upper fences
-        (sensitivity checks only -- capping fabricates revenue at the fence).
-    currency : str, default "$"
-        Currency symbol used in log messages.
-
-    Returns
-    -------
-    tuple of (cleaned_df, cleaning_log)
-    """
-    if outlier_policy not in {"drop", "keep", "cap"}:
-        raise ValueError("outlier_policy must be 'drop', 'keep' or 'cap'")
-
-    log: list[str] = []
     df = _standardise_columns(df)
-    log.append(f"Loaded raw data: {len(df):,} rows, {df.shape[1]} columns")
+    if log is not None:
+        log.append(f"Loaded raw data: {len(df):,} rows, {df.shape[1]} columns")
 
     # 1. Missing CustomerID
     before = len(df)
@@ -232,10 +254,11 @@ def clean_data(
         (df.loc[missing_mask, "Quantity"] * df.loc[missing_mask, "UnitPrice"]).sum()
     )
     df = df.loc[~missing_mask].copy()
-    log.append(
-        f"Dropped {before - len(df):,} rows with missing CustomerID "
-        f"(Quantity x UnitPrice value {currency}{missing_value:,.2f})"
-    )
+    if log is not None:
+        log.append(
+            f"Dropped {before - len(df):,} rows with missing CustomerID "
+            f"(Quantity x UnitPrice value {currency}{missing_value:,.2f})"
+        )
 
     # 2. Text normalisation (strip only; preserve Description casing)
     for col in ["InvoiceNo", "StockCode", "Description", "Country"]:
@@ -251,39 +274,119 @@ def clean_data(
         )
     non_canonical = int((desc != desc.str.upper()).sum())
     df["Product"] = df["Description"].str.upper()
-    log.append(
-        "Stripped text fields; created case-insensitive 'Product' key from Description "
-        f"({non_canonical:,} rows had lowercase/mixed-case names; "
-        "original Description preserved, no title-casing)"
-        + (
-            f"; {n_missing_desc:,} blank/missing Description values set to UNKNOWN"
-            if n_missing_desc
-            else ""
+    if log is not None:
+        log.append(
+            "Stripped text fields; created case-insensitive 'Product' key from Description "
+            f"({non_canonical:,} rows had lowercase/mixed-case names; "
+            "original Description preserved, no title-casing)"
+            + (
+                f"; {n_missing_desc:,} blank/missing Description values set to UNKNOWN"
+                if n_missing_desc
+                else ""
+            )
         )
-    )
 
     # 3. Exact duplicate rows
     before = len(df)
     df = df.drop_duplicates().copy()
-    log.append(f"Removed {before - len(df):,} exact duplicate rows")
+    if log is not None:
+        log.append(f"Removed {before - len(df):,} exact duplicate rows")
 
     # 4. Zero quantities and non-positive prices
     before = len(df)
     zero_qty = df["Quantity"] == 0
     df = df.loc[~zero_qty].copy()
-    log.append(f"Removed {before - len(df):,} rows with Quantity == 0")
+    if log is not None:
+        log.append(f"Removed {before - len(df):,} rows with Quantity == 0")
     n_zero = int((df["UnitPrice"] == 0).sum())
     n_neg = int((df["UnitPrice"] < 0).sum())
     df = df.loc[df["UnitPrice"] > 0].copy()
-    log.append(
-        f"Removed {n_zero + n_neg:,} rows with non-positive UnitPrice "
-        f"({n_zero:,} zero, {n_neg:,} negative)"
-    )
+    if log is not None:
+        log.append(
+            f"Removed {n_zero + n_neg:,} rows with non-positive UnitPrice "
+            f"({n_zero:,} zero, {n_neg:,} negative)"
+        )
+    return df
 
-    # 5. Outlier audit / policy (positive sales lines only; flag only BOTH fences)
+
+def clean_data(
+    df: pd.DataFrame,
+    outlier_policy: Literal["drop", "keep", "cap"] = "drop",
+    currency: str = "$",
+    exclude_non_product: bool = True,
+) -> Tuple[pd.DataFrame, list[str]]:
+    """
+    Clean a raw Online Retail II-style dataset.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Raw dataframe from load_data().
+    outlier_policy : {"drop", "keep", "cap"}, default "drop"
+        "drop" excludes rows above BOTH 3 x IQR upper fences (primary
+        analysis), "keep" retains them and "cap" clips at the upper fences
+        (sensitivity checks only -- capping fabricates revenue at the fence).
+    currency : str, default "$"
+        Currency symbol used in log messages.
+    exclude_non_product : bool, default True
+        Exclude explicit non-product adjustment/service/test lines (POST, DOT,
+        M, D, C2, BANK CHARGES, carriage, packing charges, etc.) before the
+        outlier audit and all cohort calculations. Pass False only for
+        sensitivity checks.
+
+    Returns
+    -------
+    tuple of (cleaned_df, cleaning_log)
+    """
+    if outlier_policy not in {"drop", "keep", "cap"}:
+        raise ValueError("outlier_policy must be 'drop', 'keep' or 'cap'")
+
+    log: list[str] = []
+    df = _prepare_clean_transactions(df, log, currency)
+
+    # 5. Non-product adjustment / service / test lines
+    non_product_mask = _is_non_product(df)
+    n_non_product = int(non_product_mask.sum())
+    if n_non_product:
+        np_rows = df.loc[non_product_mask]
+        np_value = np_rows["Quantity"].mul(np_rows["UnitPrice"])
+        np_sales = int((np_rows["Quantity"] > 0).sum())
+        np_return_rows = int((np_rows["Quantity"] < 0).sum())
+        np_gross = float(np_value[np_rows["Quantity"] > 0].sum())
+        np_returns = float(np_value[np_rows["Quantity"] < 0].sum())
+        np_net = float(np_value.sum())
+        np_codes = sorted(
+            np_rows["StockCode"].astype("string").str.strip().str.upper().dropna().unique()
+        )
+        np_code_text = ", ".join(np_codes)
+
+        def signed_money(value: float) -> str:
+            return f"{'-' if value < 0 else ''}{currency}{abs(value):,.2f}"
+
+        if exclude_non_product:
+            df = df.loc[~non_product_mask].copy()
+            log.append(
+                f"Excluded {n_non_product:,} non-product adjustment rows "
+                f"({np_sales:,} sales lines, {np_return_rows:,} return lines; "
+                f"codes: {np_code_text}) carrying gross {currency}{np_gross:,.2f}, "
+                f"returns {signed_money(np_returns)} and net {signed_money(np_net)}; "
+                "these are postage, carriage, manual adjustments, discounts, charges, "
+                "donations and test entries, not merchandise"
+            )
+        else:
+            log.append(
+                f"Kept {n_non_product:,} non-product adjustment rows as a sensitivity "
+                f"check (codes: {np_code_text}); they carry gross {currency}{np_gross:,.2f}, "
+                f"returns {signed_money(np_returns)} and net {signed_money(np_net)} and "
+                "are not merchandise"
+            )
+    else:
+        log.append("No non-product adjustment rows found (non-product exclusion has no effect)")
+
+    # 6. Outlier audit / policy (positive product sales; flag only BOTH fences)
     audit = outlier_audit(df)
     log.append(
-        "Outlier audit (3xIQR upper fences on positive sales; flag only rows above BOTH): "
+        "Outlier audit (3xIQR upper fences on positive product sales; flag only rows above BOTH): "
         f"Quantity > {audit['q_upper']:,.0f}, UnitPrice > {currency}{audit['p_upper']:,.2f}; "
         f"flagged {audit['n']:,} rows ({audit['n_qty_only']:,} quantity-only, "
         f"{audit['n_price_only']:,} price-only, {audit['n_both']:,} both): "
@@ -292,7 +395,7 @@ def clean_data(
         f"versus non-flagged sales ranges {audit['normal_qty_min']:,.0f}-"
         f"{audit['normal_qty_max']:,.0f} units and {currency}{audit['normal_price_min']:,.2f}-"
         f"{currency}{audit['normal_price_max']:,.2f}. These {audit['n']:,} rows carry "
-        f"{currency}{audit['revenue']:,.2f} ({audit['share_pct']:.2f}% of gross sales value)."
+        f"{currency}{audit['revenue']:,.2f} ({audit['share_pct']:.2f}% of gross product sales value)."
     )
     if outlier_policy == "drop":
         df = df.loc[~audit["mask"]].copy()
@@ -319,7 +422,7 @@ def clean_data(
             f"Kept {audit['n']:,} extreme outlier rows (treated as valid wholesale orders)"
         )
 
-    # 6. Returns are KEPT and netted later
+    # 7. Returns are KEPT and netted later
     returns = _is_return(df)
     n_returns = int(returns.sum())
     n_cancelled = int(_is_cancellation(df).sum())
@@ -330,14 +433,14 @@ def clean_data(
         f"Kept {n_returns:,} return/cancellation lines ({n_cancelled:,} with a 'C' invoice "
         f"number) with positive UnitPrice (total -{currency}{abs(return_value):,.2f}); returns "
         "are netted against revenue and LTV, while cohort assignment and activity use positive "
-        "sales lines only"
+        "product sales lines only"
     )
 
-    # 7. Total price and contract checks
+    # 8. Total price and contract checks
     df["Quantity"] = df["Quantity"].astype(int)
     df["TotalPrice"] = df["Quantity"] * df["UnitPrice"]
     log.append("Calculated TotalPrice = Quantity * UnitPrice (Quantity kept as integer)")
-    validate_clean_data(df)
+    validate_clean_data(df, require_products_only=exclude_non_product)
 
     sales = df[(df["Quantity"] > 0) & ~_is_cancellation(df)]
     log.append(
@@ -352,6 +455,52 @@ def clean_data(
     )
 
     return df, log
+
+
+def non_product_audit(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Summarise non-product adjustment lines removed by ``clean_data``.
+
+    Applies the same pre-analysis steps as ``clean_data`` (missing ID, text
+    normalisation, duplicates, non-positive prices) and then groups every
+    non-product line by StockCode. One row per code with rows, sales/return
+    line counts, gross/returns/net value and distinct customers. In the primary
+    analysis these rows are excluded before the outlier audit and cohort
+    calculations; with ``exclude_non_product=False`` they are kept for
+    sensitivity only.
+    """
+    prepared = _prepare_clean_transactions(df)
+    mask = _is_non_product(prepared)
+    ex = prepared.loc[mask].copy()
+    columns = [
+        "StockCode", "Description", "Rows", "SalesRows", "ReturnRows",
+        "GrossValue", "ReturnsValue", "NetValue", "Customers",
+    ]
+    if ex.empty:
+        return pd.DataFrame(columns=columns)
+    ex["StockCodeKey"] = ex["StockCode"].astype("string").str.strip().str.upper()
+    ex["LineValue"] = ex["Quantity"].mul(ex["UnitPrice"])
+    summary = (
+        ex.groupby("StockCodeKey", sort=False)
+        .agg(
+            Description=("Description", lambda s: " | ".join(sorted(set(s.astype(str)))[:4])),
+            Rows=("Quantity", "size"),
+            SalesRows=("Quantity", lambda s: int((s > 0).sum())),
+            ReturnRows=("Quantity", lambda s: int((s < 0).sum())),
+            GrossValue=("LineValue", lambda s: float(s[s > 0].sum())),
+            ReturnsValue=("LineValue", lambda s: float(s[s < 0].sum())),
+            NetValue=("LineValue", "sum"),
+            Customers=("CustomerID", "nunique"),
+        )
+        .reset_index()
+        .rename(columns={"StockCodeKey": "StockCode"})
+        .sort_values(["Rows", "StockCode"], ascending=[False, True])
+        .reset_index(drop=True)
+    )
+    summary[["GrossValue", "ReturnsValue", "NetValue"]] = summary[
+        ["GrossValue", "ReturnsValue", "NetValue"]
+    ].round(2)
+    return summary[columns]
 
 
 # ---------------------------------------------------------------------------
@@ -652,22 +801,30 @@ def sensitivity_analysis(raw: pd.DataFrame, currency: str = "$") -> pd.DataFrame
     Re-run the cohort pipeline under alternative outlier / returns treatments.
 
     Primary policy is always ``drop`` (exclude rows above both 3 x IQR upper
-    fences) with returns netted. ``keep`` and ``cap`` outliers and
-    ``ignore returns`` are sensitivity checks only; they never replace the
-    headline analysis.
+    fences) on product lines only, with returns netted. Including non-product
+    lines, ``keep`` and ``cap`` outliers, and ``ignore returns`` are sensitivity
+    checks only; they never replace the headline analysis.
     """
     primary_clean, _ = clean_data(raw, outlier_policy="drop", currency=currency)
     primary_net = float(primary_clean["TotalPrice"].sum())
 
     rows = [_sensitivity_row(
-        "Primary: exclude extreme rows, net returns",
+        "Primary: product lines, exclude extreme rows, net returns",
         primary_clean,
         primary_net,
-        "Reported headline; rows above both 3xIQR fences excluded, returns netted",
+        "Reported headline; non-product lines excluded, rows above both 3xIQR fences excluded, returns netted",
     )]
+    old_base, _ = clean_data(
+        raw, outlier_policy="drop", currency=currency, exclude_non_product=False
+    )
+    rows.append(_sensitivity_row(
+        "Include non-product adjustment lines (old base)",
+        old_base, primary_net,
+        "Adds POST, DOT, M, D, C2, carriage/charges and other non-merchandise lines back; sensitivity only",
+    ))
     scenarios = [
         ("keep", "Keep extreme rows as valid wholesale orders",
-         "Same flagged rows treated as real orders; they dominate revenue"),
+         "Same flagged product rows treated as real orders; they dominate revenue"),
         ("cap", "Cap extreme rows at upper fences (winsorized)",
          "Capping invents revenue at the fence; shown only to size the old bias"),
     ]

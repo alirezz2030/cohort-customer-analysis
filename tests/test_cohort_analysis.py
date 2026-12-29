@@ -108,15 +108,60 @@ def test_cohort_matrix_activity_is_positive_purchase_share() -> None:
 
 def test_sensitivity_reports_outlier_and_return_scenarios(raw: pd.DataFrame) -> None:
     sens = ca.sensitivity_analysis(raw).set_index("Scenario")
-    assert len(sens) == 4
+    assert len(sens) == 5
     primary = sens.iloc[0]
     assert primary["NetRevenue"] == pytest.approx(3_988_562.78, abs=0.01)
+    old_base = sens.loc[sens.index.str.startswith("Include non-product")]
     cap = sens.loc[sens.index.str.startswith("Cap extreme")]
     keep = sens.loc[sens.index.str.startswith("Keep extreme")]
     gross = sens.loc[sens.index.str.startswith("Ignore returns")]
+    # The synthetic generator has no non-product lines, so this row equals primary.
+    assert old_base["NetRevenue"].iloc[0] == pytest.approx(primary["NetRevenue"], abs=0.01)
     assert cap["NetRevenue"].iloc[0] > primary["NetRevenue"] * 1.2
     assert keep["NetRevenue"].iloc[0] > primary["NetRevenue"] * 4
     assert gross["NetRevenue"].iloc[0] == pytest.approx(4_195_598.90, abs=0.01)
+
+
+def test_non_product_lines_excluded_before_outlier_audit_and_revenue() -> None:
+    base = pd.Timestamp("2024-01-15 10:00:00")
+    rows = []
+    for i in range(1, 11):
+        rows.append({
+            "InvoiceNo": "100", "StockCode": f"S{i}", "Description": f"item {i}",
+            "Quantity": 1, "InvoiceDate": base, "UnitPrice": float(i),
+            "CustomerID": "A", "Country": "UK",
+        })
+    rows.extend([
+        {"InvoiceNo": "101", "StockCode": "POST", "Description": "POSTAGE",
+         "Quantity": 100, "InvoiceDate": base, "UnitPrice": 1000.0,
+         "CustomerID": "A", "Country": "UK"},
+        {"InvoiceNo": "C102", "StockCode": "M", "Description": "Manual",
+         "Quantity": -2, "InvoiceDate": base, "UnitPrice": 10.0,
+         "CustomerID": "A", "Country": "UK"},
+    ])
+    raw = pd.DataFrame(rows)
+
+    clean, log = ca.clean_data(raw, outlier_policy="drop")
+    ca.validate_clean_data(clean)
+    assert len(clean) == 10
+    assert clean["TotalPrice"].sum() == pytest.approx(55.0)
+    assert not clean["StockCode"].isin(["POST", "M"]).any()
+    assert any("Excluded 2 non-product adjustment rows" in entry for entry in log)
+    assert any("gross $100,000.00, returns -$20.00 and net $99,980.00" in entry for entry in log)
+
+    audit = ca.non_product_audit(raw).set_index("StockCode")
+    assert audit.loc["POST", "Rows"] == 1
+    assert audit.loc["POST", "NetValue"] == pytest.approx(100_000.0)
+    assert audit.loc["M", "Rows"] == 1
+    assert audit.loc["M", "NetValue"] == pytest.approx(-20.0)
+
+    # Keeping non-product lines is a sensitivity-only frame and is not valid
+    # under the primary products-only contract.
+    with_np, _ = ca.clean_data(raw, outlier_policy="keep", exclude_non_product=False)
+    assert len(with_np) == 12
+    ca.validate_clean_data(with_np, require_products_only=False)
+    with pytest.raises(AssertionError, match="Non-product adjustment lines"):
+        ca.validate_clean_data(with_np)
 
 
 def test_cap_policy_only_changes_flagged_rows_and_leaves_returns_alone() -> None:
@@ -164,47 +209,65 @@ def test_cap_policy_only_changes_flagged_rows_and_leaves_returns_alone() -> None
 def test_committed_real_reports_match_real_run() -> None:
     real_dir = ROOT / "reports" / "real"
     summary = json.loads((real_dir / "summary.json").read_text(encoding="utf-8"))
-    assert summary["Rows"] == 797_790
-    assert summary["SalesLines"] == 779_400
-    assert summary["ReturnLines"] == 18_390
-    assert summary["Customers"] == 5_878
-    assert summary["AllCleanedCustomers"] == 5_939
-    assert summary["Products"] == 5_255
+    assert summary["Rows"] == 794_044
+    assert summary["SalesLines"] == 776_461
+    assert summary["ReturnLines"] == 17_583
+    assert summary["Customers"] == 5_852
+    assert summary["AllCleanedCustomers"] == 5_875
+    assert summary["Products"] == 5_240
     assert summary["Cohorts"] == 25
     assert summary["LargeCohorts"] == 25
     assert summary["StartDate"] == "2009-12-01"
     assert summary["EndDate"] == "2011-12-09"
-    assert summary["NetRevenue"] == pytest.approx(16_211_553.38, abs=0.01)
-    assert summary["Month1RepeatPct"] == pytest.approx(23.1453, abs=1e-3)
-    assert summary["Month12ActivityPct"] == pytest.approx(22.3399, abs=1e-3)
-    assert summary["LTV90PerCustomer"] == pytest.approx(786.0439, abs=1e-3)
-    assert summary["RepeatCustomers"] == 4_256
-    assert summary["MedianDaysToSecond"] == pytest.approx(55.0)
+    assert summary["GrossSales"] == pytest.approx(16_988_839.81, abs=0.01)
+    assert summary["ReturnsValue"] == pytest.approx(-709_923.43, abs=0.01)
+    assert summary["NetRevenue"] == pytest.approx(16_278_916.38, abs=0.01)
+    assert summary["Month1RepeatPct"] == pytest.approx(23.0426, abs=1e-3)
+    assert summary["Month12ActivityPct"] == pytest.approx(22.3870, abs=1e-3)
+    assert summary["LTV90PerCustomer"] == pytest.approx(789.1200, abs=1e-3)
+    assert summary["RepeatCustomers"] == 4_235
+    assert summary["MedianDaysToSecond"] == pytest.approx(56.0)
 
     log = (real_dir / "cleaning_log.txt").read_text(encoding="utf-8")
     assert "1,067,371 rows" in log
+    assert "Excluded 3,746 non-product adjustment rows" in log
     assert "flagged 25 rows" in log
-    assert "£78,437.91 (0.45% of gross sales value)" in log
-    assert "Final cleaned dataset: 797,790 rows" in log
+    assert "£78,437.91 (0.46% of gross product sales value)" in log
+    assert "Final cleaned dataset: 794,044 rows" in log
+
+    non_product = pd.read_csv(real_dir / "non_product_exclusions.csv")
+    assert len(non_product) == 14
+    assert non_product["Rows"].sum() == 3_746
+    assert non_product["NetValue"].sum() == pytest.approx(-67_363.00, abs=0.01)
+    by_code = non_product.set_index("StockCode")
+    assert by_code.loc["POST", "Rows"] == 1_983
+    assert by_code.loc["POST", "NetValue"] == pytest.approx(110_338.51, abs=0.01)
+    assert by_code.loc["DOT", "Rows"] == 16
+    assert by_code.loc["DOT", "NetValue"] == pytest.approx(11_906.36, abs=0.01)
 
     sens = pd.read_csv(real_dir / "sensitivity_analysis.csv")
-    assert len(sens) == 4
-    assert sens["Scenario"].iloc[0].startswith("Primary: exclude extreme rows")
+    assert len(sens) == 5
+    assert sens["Scenario"].iloc[0].startswith("Primary: product lines")
     assert sens["NetRevenue"].iloc[0] == pytest.approx(summary["NetRevenue"], abs=0.02)
-    # Return lines are never re-priced by the outlier policy; the final row
-    # is the "ignore returns" scenario, which has no returns by construction.
-    assert sens["ReturnsValue"].iloc[:3].nunique() == 1
-    assert sens["ReturnsValue"].iloc[0] == pytest.approx(-1_084_812.98, abs=0.02)
-    assert sens["ReturnsValue"].iloc[3] == pytest.approx(0.0)
-    assert sens["NetRevenue"].iloc[1] == pytest.approx(16_289_991.29, abs=0.02)
-    assert sens["NetRevenue"].iloc[2] == pytest.approx(16_223_365.88, abs=0.02)
+    # Return lines are never re-priced by the outlier policy. Row 1 is the old
+    # base (with non-product returns), rows 2-3 keep the primary product base,
+    # and the final row is "ignore returns" (no returns by construction).
+    assert sens["ReturnsValue"].iloc[[0, 2, 3]].nunique() == 1
+    assert sens["ReturnsValue"].iloc[0] == pytest.approx(-709_923.43, abs=0.02)
+    assert sens["ReturnsValue"].iloc[1] == pytest.approx(-1_084_812.98, abs=0.02)
+    assert sens["ReturnsValue"].iloc[4] == pytest.approx(0.0)
+    # Row 1 is the old base including the 3,746 non-product lines.
+    assert sens["NetRevenue"].iloc[1] == pytest.approx(16_211_553.38, abs=0.02)
+    assert sens["NetRevenue"].iloc[2] == pytest.approx(16_357_354.29, abs=0.02)
+    assert sens["NetRevenue"].iloc[3] == pytest.approx(16_290_728.88, abs=0.02)
+    assert sens["NetRevenue"].iloc[4] == pytest.approx(16_988_839.81, abs=0.02)
 
     ltv = pd.read_csv(real_dir / "ltv_by_cohort.csv")
     assert len(ltv) == 25
     assert (ltv["CustomerCount"] >= 20).all()
-    assert ltv["LTV_per_Customer"].min() == pytest.approx(247.85, abs=0.01)
-    assert ltv["LTV_per_Customer"].max() == pytest.approx(1_445.24, abs=0.01)
-    assert pd.read_csv(real_dir / "repeat_timing_summary.csv").iloc[0]["RepeatCustomers"] == 4_256
+    assert ltv["LTV_per_Customer"].min() == pytest.approx(471.39, abs=0.01)
+    assert ltv["LTV_per_Customer"].max() == pytest.approx(1_446.83, abs=0.01)
+    assert pd.read_csv(real_dir / "repeat_timing_summary.csv").iloc[0]["RepeatCustomers"] == 4_235
 
 
 def test_comparison_csv_matches_synthetic_and_real_summaries() -> None:
@@ -231,8 +294,10 @@ def test_readme_documents_real_run_colab_and_renamed_synthetic_finding() -> None
     assert "A pause is not a loss" not in readme
     assert "mybinder.org" not in readme
     assert "real-data analysis lives in the [RFM repository]" not in readme
-    assert "797,790" in readme
-    assert "£16,211,553.38" in readme
+    assert "794,044" in readme
+    assert "£16,278,916.38" in readme
+    assert "non-product" in readme
+    assert "3,746" in readme
     assert "reports/real/" in readme or "reports/real" in readme
     for figure in (
         "reports/figures/05_real_monthly_revenue.png",

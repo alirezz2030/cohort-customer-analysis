@@ -7,9 +7,10 @@ Data Cleaning Log
 4. Removed 92 exact duplicate rows
 5. Removed 0 rows with Quantity == 0
 6. Removed 139 rows with non-positive UnitPrice (102 zero, 37 negative)
-7. Outlier audit (3xIQR upper fences on positive sales; flag only rows above BOTH): Quantity > 45, UnitPrice > $443.61; flagged 46 rows (0 quantity-only, 0 price-only, 46 both): Quantity 127-480 and UnitPrice $548.42-$1,926.33, versus non-flagged sales ranges 1-19 units and $5.08-$199.97. These 46 rows carry $15,880,473.16 (79.10% of gross sales value).
-8. Excluded 46 extreme outlier rows as data-entry anomalies from the primary analysis (see sensitivity checks)
-9. Kept 227 return/cancellation lines (0 with a 'C' invoice number) with positive UnitPrice (total -$207,036.12); returns are netted against revenue and LTV, while cohort assignment and activity use positive sales lines only
-10. Calculated TotalPrice = Quantity * UnitPrice (Quantity kept as integer)
-11. Final cleaned dataset: 4,390 rows (4,163 sales lines, 227 return lines), 500 customers, 10 products, net revenue $3,988,562.78
-12. Validation passed: no missing IDs, no duplicates, UnitPrice > 0, Quantity != 0, TotalPrice exact, return rows have non-positive TotalPrice
+7. No non-product adjustment rows found (non-product exclusion has no effect)
+8. Outlier audit (3xIQR upper fences on positive product sales; flag only rows above BOTH): Quantity > 45, UnitPrice > $443.61; flagged 46 rows (0 quantity-only, 0 price-only, 46 both): Quantity 127-480 and UnitPrice $548.42-$1,926.33, versus non-flagged sales ranges 1-19 units and $5.08-$199.97. These 46 rows carry $15,880,473.16 (79.10% of gross product sales value).
+9. Excluded 46 extreme outlier rows as data-entry anomalies from the primary analysis (see sensitivity checks)
+10. Kept 227 return/cancellation lines (0 with a 'C' invoice number) with positive UnitPrice (total -$207,036.12); returns are netted against revenue and LTV, while cohort assignment and activity use positive product sales lines only
+11. Calculated TotalPrice = Quantity * UnitPrice (Quantity kept as integer)
+12. Final cleaned dataset: 4,390 rows (4,163 sales lines, 227 return lines), 500 customers, 10 products, net revenue $3,988,562.78
+13. Validation passed: no missing IDs, no duplicates, UnitPrice > 0, Quantity != 0, TotalPrice exact, return rows have non-positive TotalPrice
