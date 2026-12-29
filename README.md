@@ -117,7 +117,7 @@ These are directional priorities for demonstrating the method, **not a budget or
 
 1. **Onboard hard in the first 30 days.** Send a welcome series immediately and a second-purchase incentive before day 60 — month-1 activity averages 25.0% in large cohorts.
 2. **Time second-purchase nudges around days 30–90.** 47.2% of customers order again within 60 days and 64.0% within 90 days; the median gap is 66.0 days.
-3. **Use longer-horizon win-back; do not write off paused customers.** 263 of 264 customers (99.6%) without a 60-day repeat eventually buy again in this synthetic file.
+3. **Use longer-horizon win-back; do not write off paused customers.** In the real UCI data, 2,013 of 3,635 customers (55.4%) without a 60-day repeat eventually buy again within the observed window.
 4. **Report fixed 90-day net LTV and monthly activity rate together**, with cohort sizes; avoid decisions based on cohorts with fewer than 20 customers.
 5. **Use the real UCI section above for empirical conclusions**; validate any action with a held-out pilot before spending.
 
@@ -149,6 +149,8 @@ The synthetic generator produces flat monthly revenue, flat cohort activity and 
 ## How to run
 
 Requires Python 3.11+ (tested on Python 3.14.7); `requirements.txt` pins exact tested versions, including `openpyxl` for reading the UCI Excel workbook.
+
+> **Heads-up:** the real UCI run downloads about 46 MB on first run and takes a while to parse and analyse.
 
 ```bash
 pip install -r requirements.txt
