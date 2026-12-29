@@ -65,7 +65,7 @@ def plot_real_monthly_revenue(monthly: pd.Series, fig_path: Path) -> None:
     ax.grid(True, alpha=0.3)
     fig.autofmt_xdate()
     fig.tight_layout()
-    fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+    fig.savefig(fig_path, dpi=100, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -96,7 +96,7 @@ def plot_real_heatmap(matrix: pd.DataFrame, cohort_sizes: pd.Series,
     ax.set_xlabel("Months Since First Purchase (Cohort Period)")
     ax.set_ylabel("Cohort Month (First Purchase)")
     fig.tight_layout()
-    fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+    fig.savefig(fig_path, dpi=100, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -131,7 +131,7 @@ def plot_real_ltv(ltv: pd.DataFrame, fig_path: Path,
               label=f"n < {min_customers} customers (small cohort)"),
     ], loc="upper right")
     fig.tight_layout()
-    fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+    fig.savefig(fig_path, dpi=100, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -160,7 +160,7 @@ def plot_real_dropoff(drop_off: pd.DataFrame, cohort_sizes: pd.Series,
     ax.set_xlabel("Months Since First Purchase (Cohort Period)")
     ax.set_ylabel("Cohort Month (First Purchase)")
     fig.tight_layout()
-    fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+    fig.savefig(fig_path, dpi=100, bbox_inches="tight")
     plt.close(fig)
 
 
